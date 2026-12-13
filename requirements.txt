@@ -1,7 +1,7 @@
-torch
-torchvision
-numpy
-pandas
-matplotlib
-nltk
-scikit-learn
+torch>=2.1
+torchvision>=0.16
+numpy>=1.24
+pandas>=2.0
+matplotlib>=3.7
+nltk>=3.8
+scikit-learn>=1.3

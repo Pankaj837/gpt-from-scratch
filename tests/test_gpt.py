@@ -1,0 +1,110 @@
+import pytest
+import torch
+
+import gpt_from_scratch as g
+
+
+def tiny_model(vocab_size, block_size=8, seed=0):
+    torch.manual_seed(seed)
+    return g.MiniGPT(vocab_size, block_size, embedding_dim=32, n_heads=4, n_layers=2, dropout=0.0)
+
+
+def test_tokenizer_round_trip():
+    tok = g.CharTokenizer("hello world")
+    assert tok.chars == sorted(set("hello world"))
+    assert tok.vocab_size == 8
+    assert tok.decode(tok.encode("low hold")) == "low hold"
+
+
+@pytest.mark.parametrize("n", [10, 30, 66, 67, 500])
+def test_block_size_matches_original_formula_for_normal_texts(n):
+    assert g.choose_block_size(n) == min(64, max(8, n - 2))
+
+
+@pytest.mark.parametrize("n", [2, 3, 5, 9])
+def test_block_size_leaves_room_for_a_target_on_tiny_texts(n):
+    block = g.choose_block_size(n)
+    assert 1 <= block <= n - 1
+    x, y = g.get_batch(torch.arange(n), 3, block)  # the original crashed here for n <= 8
+    assert x.shape == y.shape == (3, block)
+
+
+def test_block_size_rejects_single_character():
+    with pytest.raises(ValueError):
+        g.choose_block_size(1)
+
+
+def test_get_batch_targets_are_inputs_shifted_by_one():
+    data = torch.arange(100)
+    x, y = g.get_batch(data, 16, 10, generator=torch.Generator().manual_seed(0))
+    assert x.shape == y.shape == (16, 10)
+    torch.testing.assert_close(y[:, :-1], x[:, 1:])
+    torch.testing.assert_close(y[:, -1], x[:, -1] + 1)
+    assert int(y.max()) <= 99
+
+
+def test_attention_is_causal():
+    model = tiny_model(vocab_size=10).eval()
+    x = torch.randint(0, 10, (2, 8))
+    x2 = x.clone()
+    x2[:, 5:] = (x2[:, 5:] + 1) % 10  # change only the future
+    torch.testing.assert_close(model(x)[:, :5], model(x2)[:, :5])
+    assert not torch.allclose(model(x)[:, 5:], model(x2)[:, 5:])
+
+
+def test_block_keeps_the_residual_stream():
+    # Regression test: the block used to overwrite x with ln1(x) before the residual add.
+    block = g.TransformerBlock(16, 4, dropout=0.0).eval()
+    torch.nn.init.zeros_(block.proj.weight)
+    torch.nn.init.zeros_(block.proj.bias)
+    torch.nn.init.zeros_(block.ff[2].weight)
+    torch.nn.init.zeros_(block.ff[2].bias)
+    x = torch.randn(2, 5, 16) * 3 + 1
+    torch.testing.assert_close(block(x), x)
+
+
+def test_logits_shape():
+    model = tiny_model(vocab_size=7)
+    assert model(torch.zeros(3, 8, dtype=torch.long)).shape == (3, 8, 7)
+
+
+def test_generate_crops_context_and_is_reproducible():
+    model = tiny_model(vocab_size=5, block_size=4)
+    start = torch.zeros(1, 2, dtype=torch.long)
+    greedy = model.generate(start, max_new=10)
+    assert greedy.shape == (1, 12)
+    torch.testing.assert_close(model.generate(start, max_new=10), greedy)
+
+    a = model.generate(start, 10, temperature=1.0, generator=torch.Generator().manual_seed(1))
+    b = model.generate(start, 10, temperature=1.0, generator=torch.Generator().manual_seed(1))
+    torch.testing.assert_close(a, b)
+    assert int(a.max()) < 5
+
+
+def test_training_memorises_a_short_text():
+    text = "the cat sat on the mat. " * 4
+    tok = g.CharTokenizer(text)
+    data = torch.tensor(tok.encode(text))
+    model = tiny_model(tok.vocab_size, block_size=g.choose_block_size(len(data), 16))
+    losses = g.train(
+        model, data, num_iters=300, batch_size=8, lr=3e-3, log_every=0, generator=torch.Generator().manual_seed(0)
+    )
+    assert sum(losses[-20:]) / 20 < 0.3 < losses[0]
+    out = model.generate(torch.tensor([tok.encode(text[:16])]), max_new=24)[0].tolist()
+    assert tok.decode(out) == text[:40]
+
+
+def test_main_with_text_argument(capsys):
+    text = "abcdefghij" * 8
+    out = g.main(["--text", text, "--iters", "3", "--max-new-tokens", "5"])
+    assert len(out) == g.PROMPT_CHARS + 5 and out.startswith(text[:60])
+    assert "Generated Text" in capsys.readouterr().out
+
+
+def test_read_text_sources(tmp_path, monkeypatch):
+    f = tmp_path / "input.txt"
+    f.write_text("line one\nline two\n", encoding="utf-8")
+    assert g.read_text(g.argparse.Namespace(text_file=str(f), text=None)) == "line one\nline two\n"
+    assert g.read_text(g.argparse.Namespace(text_file=None, text="inline")) == "inline"
+    monkeypatch.setattr("builtins.input", lambda prompt: "typed")
+    assert g.read_text(g.argparse.Namespace(text_file=None, text=None)) == "typed"
