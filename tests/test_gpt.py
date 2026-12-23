@@ -1,3 +1,5 @@
+import math
+
 import pytest
 import torch
 
@@ -108,3 +110,34 @@ def test_read_text_sources(tmp_path, monkeypatch):
     assert g.read_text(g.argparse.Namespace(text_file=None, text="inline")) == "inline"
     monkeypatch.setattr("builtins.input", lambda prompt: "typed")
     assert g.read_text(g.argparse.Namespace(text_file=None, text=None)) == "typed"
+
+
+def test_evaluate_loss_scores_every_character_once():
+    torch.manual_seed(0)
+    model = g.MiniGPT(vocab_size=7, block_size=8, embedding_dim=16, n_heads=2, n_layers=1)
+    data = torch.randint(7, (45,))
+    by_hand, scored = 0.0, 0
+    model.eval()
+    for i in range(0, 44, 8):
+        x, y = data[i : min(i + 8, 44)], data[i + 1 : min(i + 8, 44) + 1]
+        by_hand += torch.nn.functional.cross_entropy(model(x[None])[0], y, reduction="sum").item()
+        scored += len(y)
+    assert scored == 44
+    for batch_size in (1, 4, 64):
+        assert abs(g.evaluate_loss(model, data, batch_size) - by_hand / 44) < 1e-5
+
+
+def test_ngram_baseline():
+    # an unseen context-free guess is uniform, a repeating text becomes predictable, and probabilities sum to 1
+    assert abs(g.ngram_loss([0, 1] * 200, [0, 1] * 50, 2, order=1)) < 0.02
+    train = [0, 1, 2, 0, 2, 1, 0, 1]
+    total = sum(math.exp(-g.ngram_loss(train, [0, c], 4, order=1)) for c in range(4))
+    assert abs(total - 1) < 1e-9
+
+
+def test_main_holds_out_the_end_of_the_text(capsys, monkeypatch):
+    seen = []
+    monkeypatch.setattr(g, "train", lambda model, data, *a, **k: seen.append(len(data)))
+    g.main(["--text", "abcdefghij" * 20, "--val-fraction", "0.1", "--max-new-tokens", "1", "--block-size", "8"])
+    assert seen == [180]
+    assert "Held-out loss on the last 20 characters" in capsys.readouterr().out

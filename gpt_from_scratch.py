@@ -5,9 +5,12 @@ Trains on whatever text you give it, then continues the text from its first 60 c
     python gpt_from_scratch.py --text-file input.txt   # train on a file (multi-line text is fine)
     python gpt_from_scratch.py --text "some text"      # train on a string
     python gpt_from_scratch.py                         # original behaviour: paste the text when prompted
+    python gpt_from_scratch.py --text-file input.txt --val-fraction 0.1   # also score the last 10%, unseen in training
 """
 
 import argparse
+import math
+from collections import Counter
 
 import torch
 import torch.nn as nn
@@ -174,6 +177,50 @@ def train(model, data, num_iters, batch_size, lr=LEARNING_RATE, log_every=1000, 
     return losses
 
 
+@torch.no_grad()
+def evaluate_loss(model, data, batch_size=64):
+    """Mean next-character cross-entropy (nats) over all of `data`, cut into consecutive windows."""
+    model.eval()
+    block = model.block_size
+    starts = range(0, len(data) - 1, block)
+    total = 0.0
+    for lo in range(0, len(starts), batch_size):
+        group = starts[lo : lo + batch_size]
+        full = [i for i in group if i + block < len(data)]
+        batches = [(full, block)] if full else []
+        batches += [([i], len(data) - 1 - i) for i in group[len(full) :]]  # the shorter last window
+        for index, length in batches:
+            x = torch.stack([data[i : i + length] for i in index])
+            y = torch.stack([data[i + 1 : i + length + 1] for i in index])
+            total += F.cross_entropy(model(x).flatten(0, 1), y.flatten(), reduction="sum").item()
+    return total / (len(data) - 1)
+
+
+def ngram_loss(train_ids, val_ids, vocab_size, order):
+    """Baseline: cross-entropy (nats) of a character n-gram model that looks back `order` characters.
+
+    Each order is interpolated with the one below it (Witten-Bell), down to a uniform guess.
+    """
+    train_ids, val_ids = list(train_ids), list(val_ids)
+    tables = []
+    for n in range(order + 1):
+        counts = Counter(tuple(train_ids[i - n : i + 1]) for i in range(n, len(train_ids)))
+        totals, kinds = Counter(), Counter()
+        for gram, count in counts.items():
+            totals[gram[:-1]] += count
+            kinds[gram[:-1]] += 1
+        tables.append((counts, totals, kinds))
+    loss = 0.0
+    for i in range(1, len(val_ids)):
+        prob = 1 / vocab_size
+        for n, (counts, totals, kinds) in enumerate(tables[: i + 1]):
+            context = tuple(val_ids[i - n : i])
+            if totals[context]:
+                prob = (counts[(*context, val_ids[i])] + kinds[context] * prob) / (totals[context] + kinds[context])
+        loss -= math.log(prob)
+    return loss / (len(val_ids) - 1)
+
+
 def read_text(args):
     """Training text from --text-file, --text, or (as originally) an interactive prompt."""
     if args.text_file:
@@ -195,21 +242,33 @@ def main(argv=None):
     ap.add_argument("--block-size", type=int, default=MAX_BLOCK_SIZE, help="maximum context length")
     ap.add_argument("--max-new-tokens", type=int, default=None, help="default: length of the text minus the prompt")
     ap.add_argument("--temperature", type=float, default=0.0, help="0 = greedy decoding (default)")
+    ap.add_argument("--val-fraction", type=float, default=0.0, help="hold out this last part of the text and score it")
     ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--device", default="cpu", help="cpu (default) or cuda")
     args = ap.parse_args(argv)
 
     text = read_text(args)
     tokenizer = CharTokenizer(text)
-    data = torch.tensor(tokenizer.encode(text), dtype=torch.long)
+    data = torch.tensor(tokenizer.encode(text), dtype=torch.long, device=args.device)
+    split = round(len(data) * (1 - args.val_fraction))
+    data, val = data[:split], data[split:]
+    if args.val_fraction and len(val) < 2:
+        ap.error("--val-fraction leaves fewer than 2 characters to score")
     block_size = choose_block_size(len(data), args.block_size)
 
     torch.manual_seed(args.seed)
-    model = MiniGPT(tokenizer.vocab_size, block_size)
+    model = MiniGPT(tokenizer.vocab_size, block_size).to(args.device)
     train(model, data, args.iters, args.batch_size, lr=args.lr)
+    if args.val_fraction:
+        print(f"Held-out loss on the last {len(val):,} characters: {evaluate_loss(model, val):.4f} nats per character")
+        print(f"Same number of training characters: {evaluate_loss(model, data[: len(val)]):.4f}")
+        for order in (1, 2, 3, 4, 5):
+            loss = ngram_loss(data.tolist(), val.tolist(), tokenizer.vocab_size, order)
+            print(f"Baseline, {order} characters of context, counts only: {loss:.4f}")
 
     prompt = text[:PROMPT_CHARS]
     max_new = len(text) - len(prompt) if args.max_new_tokens is None else args.max_new_tokens
-    start = torch.tensor([tokenizer.encode(prompt)], dtype=torch.long)
+    start = torch.tensor([tokenizer.encode(prompt)], dtype=torch.long, device=args.device)
     out = model.generate(start, max_new=max_new, temperature=args.temperature)[0].tolist()
     generated = tokenizer.decode(out)
     print("\nGenerated Text:\n", generated)

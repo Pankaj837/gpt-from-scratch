@@ -32,8 +32,39 @@ python gpt_from_scratch.py --text "some training text ..."
 python gpt_from_scratch.py                         # original behaviour: paste the text when prompted (one line)
 ```
 
+### Results on held-out text
+
+Trained on the first 90% of [Tiny Shakespeare](https://github.com/karpathy/char-rnn/blob/master/data/tinyshakespeare/input.txt)
+(1.1 MB) and scored on the last 10% (111,539 characters), which it never sees. The baseline has no neural network: it
+predicts the next character by counting what followed the last few characters in the training text.
+
+| Model | Loss on unseen text | Loss on training text |
+|---|---:|---:|
+| Guessing from counts, 2 characters of context | 2.049 | |
+| **Guessing from counts, 4 characters of context (the best of 1 to 5)** | **1.669** | |
+| MiniGPT, default settings (batch 2, 10,000 iterations) | 1.782 | 1.617 |
+| **MiniGPT, batch 64, 5,000 iterations** | **1.523** | 1.263 |
+
+Loss is in nats per character, lower is better; one run each, seed 42. **The default settings train too little: that model
+loses to plain counting.** With a larger batch it wins clearly, although the gap to its training loss shows some
+overfitting. A sample from the better model, at temperature 0.8:
+
+```
+NORTHUMBERLAND:
+Villain speak to the queen, the gates your offended,
+How so stay to me but not pure of some counsel
+```
+
+It has learned the layout of a play, the speakers' names and mostly real words, but not grammar or meaning. To repeat the
+second run (needs a GPU):
+
+```bash
+python gpt_from_scratch.py --text-file input.txt --val-fraction 0.1 --batch-size 64 --iters 5000 --temperature 0.8 --max-new-tokens 400 --device cuda
+```
+
 Optional flags: `--iters`, `--batch-size`, `--lr`, `--block-size`, `--max-new-tokens`, `--temperature`
-(0 = greedy, the default) and `--seed` (default 42). Run with `--help` for details.
+(0 = greedy, the default), `--val-fraction` (part of the text to hold out, default 0), `--device` (default `cpu`) and
+`--seed` (default 42). Run with `--help` for details.
 
 > Fix since the first version: each block used to replace the residual stream with its LayerNorm
 > (`x = ln1(x)`) before adding the attention output. Blocks now compute `x + attn(ln1(x))`, the standard
@@ -42,8 +73,8 @@ Optional flags: `--iters`, `--batch-size`, `--lr`, `--block-size`, `--max-new-to
 ## MNIST digit recognition — [`Assignment.py`](Assignment.py)
 
 A fully connected network (784 → 256 → 128 → 10, ReLU) trained with Adam and cross-entropy for 10 epochs, with a
-validation pass after each epoch. It reached **97–98 % test accuracy** in the original run, strong for a network with
-no convolutions.
+validation pass after each epoch. It reached **97–98 % test accuracy** in the original run, and 97.95 % when
+re-run with the current code and default seed.
 
 ```bash
 python Assignment.py                       # downloads MNIST to ./data, trains, shows 10 sample predictions
@@ -75,8 +106,8 @@ ruff check . && ruff format --check .
 pytest -q   # CPU only, no MNIST or NLTK downloads (synthetic data and stubs)
 ```
 
-The tests cover the tokenizer, batching, causal masking, the residual stream, generation, a MiniGPT that memorises
-a short text, the MNIST training/evaluation loop on synthetic digits, and runs of the three weekly scripts.
+The tests cover the tokenizer, batching, causal masking, the residual stream, generation, the held-out loss and the
+counting baseline, a MiniGPT that memorises a short text, the MNIST training/evaluation loop on synthetic digits, and runs of the three weekly scripts.
 
 ## What I took away
 
