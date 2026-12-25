@@ -23,11 +23,13 @@ A small autoregressive transformer with no library model code, only `torch.nn` b
   (lr 5e-4, batch 2, 10,000 iterations) on next-character cross-entropy
 - `generate()` extends a prompt one character at a time: greedy by default, or temperature sampling
 
-After training, the script feeds in the first 60 characters of the training text and generates the rest.
+After training, the script feeds in the first 60 characters of the training text and generates the rest. For a long
+file, pass `--max-new-tokens`: generating the rest of Tiny Shakespeare (1.1M characters, one forward pass each) takes
+many hours on a CPU.
 
 ```bash
 pip install -r requirements.txt
-python gpt_from_scratch.py --text-file input.txt   # train on a text file (multi-line is fine)
+python gpt_from_scratch.py --text-file input.txt --max-new-tokens 500   # train on a text file (multi-line is fine)
 python gpt_from_scratch.py --text "some training text ..."
 python gpt_from_scratch.py                         # original behaviour: paste the text when prompted (one line)
 ```
