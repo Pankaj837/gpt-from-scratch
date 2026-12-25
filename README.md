@@ -88,7 +88,7 @@ train/validation split and initialisation are now seeded, so re-runs give the sa
 
 | File | Topics |
 |---|---|
-| [`Week1.py`](Week1.py) | NumPy arrays and vectorized math, Pandas DataFrames, Matplotlib basics |
+| [`Week1.py`](Week1.py) | NumPy arrays, vectorized math and summary statistics, Pandas DataFrames with filtering and group-by |
 | [`Week2.py`](Week2.py) | Text cleaning, NLTK tokenization and stop words, TF-IDF features, Naive Bayes sentiment classifier |
 | [`Week3-4.py`](Week3-4.py) | Perceptron (AND gate) from scratch, feed-forward networks and gradient descent in PyTorch |
 | [`Assignment.py`](Assignment.py) | MNIST classifier (above) |
