@@ -32,17 +32,26 @@ vectorizer = TfidfVectorizer()
 tfidf_matrix = vectorizer.fit_transform(documents)
 print("Features:", vectorizer.get_feature_names_out())
 
-# Basic sentiment analysis
+# Basic sentiment analysis. The sentences must share words: a test sentence with only unseen words becomes an all-zero
+# vector, and the classifier can then only guess.
 sentiment_data = [
     ("I love this product", "positive"),
-    ("Terrible quality", "negative"),
+    ("Great quality and great service", "positive"),
     ("Good value for money", "positive"),
-    ("Poor service", "negative"),
+    ("I love the quality", "positive"),
+    ("Good product and fast delivery", "positive"),
+    ("Great value, I love it", "positive"),
+    ("Terrible quality", "negative"),
+    ("Poor service and slow delivery", "negative"),
+    ("Bad product, waste of money", "negative"),
+    ("Terrible service, very bad", "negative"),
+    ("Poor quality, bad value", "negative"),
+    ("The delivery was slow and terrible", "negative"),
 ]
 
 texts, labels = zip(*sentiment_data)
-# stratify: both classes in each half; random_state: same split every run
-X_train, X_test, y_train, y_test = train_test_split(texts, labels, test_size=0.5, stratify=labels, random_state=42)
+# stratify: both classes in each part; random_state: same split every run
+X_train, X_test, y_train, y_test = train_test_split(texts, labels, test_size=4, stratify=labels, random_state=42)
 
 tfidf = TfidfVectorizer()
 X_train_vec = tfidf.fit_transform(X_train)
@@ -51,4 +60,7 @@ X_test_vec = tfidf.transform(X_test)
 classifier = MultinomialNB()
 classifier.fit(X_train_vec, y_train)
 predictions = classifier.predict(X_test_vec)
-print("Predictions:", predictions)
+for sentence, actual, predicted in zip(X_test, y_test, predictions):
+    print(f"actual={actual} predicted={predicted}  {sentence!r}")
+# Four test sentences show how the steps fit together; they are too few to measure accuracy.
+print("Correct:", sum(predictions == y_test), "of", len(y_test))

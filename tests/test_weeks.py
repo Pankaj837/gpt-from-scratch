@@ -35,9 +35,10 @@ def test_week2_offline(monkeypatch, capsys):
     assert {"punkt", "punkt_tab", "stopwords"} <= set(downloads)
     assert ns["clean_text"] == "natural language processing is amazing it helps computers understand text"
     assert "is" not in ns["filtered_tokens"] and "it" not in ns["filtered_tokens"]
-    assert sorted(ns["y_train"]) == ["negative", "positive"]  # stratified split
-    assert len(ns["predictions"]) == 2
-    assert "Predictions:" in capsys.readouterr().out
+    assert sorted(ns["y_test"]) == ["negative"] * 2 + ["positive"] * 2  # stratified split
+    assert (ns["X_test_vec"].getnnz(axis=1) > 0).all()  # an all-zero row could only be guessed
+    assert set(ns["predictions"]) == {"negative", "positive"}
+    assert "Correct: 3 of 4" in capsys.readouterr().out
 
 
 def test_week3_4():

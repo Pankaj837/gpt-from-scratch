@@ -10,6 +10,7 @@ Trains on whatever text you give it, then continues the text from its first 60 c
 
 import argparse
 import math
+import sys
 from collections import Counter
 
 import torch
@@ -145,6 +146,8 @@ class MiniGPT(nn.Module):
         temperature=0 picks the most likely next character (greedy, the original behaviour);
         temperature>0 samples from softmax(logits / temperature).
         """
+        if idx.shape[1] == 0:
+            raise ValueError("generate() needs a prompt of at least one token")
         self.eval()
         for _ in range(max_new):
             idx_cond = idx[:, -self.block_size :]
@@ -247,6 +250,11 @@ def main(argv=None):
     ap.add_argument("--device", default="cpu", help="cpu (default) or cuda")
     args = ap.parse_args(argv)
 
+    if not 0 <= args.val_fraction < 1:
+        ap.error("--val-fraction must be at least 0 and below 1")
+    if args.temperature < 0:
+        ap.error("--temperature must be 0 (greedy) or more")
+
     text = read_text(args)
     tokenizer = CharTokenizer(text)
     data = torch.tensor(tokenizer.encode(text), dtype=torch.long, device=args.device)
@@ -261,7 +269,7 @@ def main(argv=None):
     train(model, data, args.iters, args.batch_size, lr=args.lr)
     if args.val_fraction:
         print(f"Held-out loss on the last {len(val):,} characters: {evaluate_loss(model, val):.4f} nats per character")
-        print(f"Same number of training characters: {evaluate_loss(model, data[: len(val)]):.4f}")
+        print(f"Loss on the first {len(val):,} training characters: {evaluate_loss(model, data[: len(val)]):.4f}")
         for order in (1, 2, 3, 4, 5):
             loss = ngram_loss(data.tolist(), val.tolist(), tokenizer.vocab_size, order)
             print(f"Baseline, {order} characters of context, counts only: {loss:.4f}")
@@ -276,4 +284,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    # A console that cannot show a character prints "?" instead of failing after the whole training run.
+    sys.stdout.reconfigure(errors="replace")
     main()

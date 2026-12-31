@@ -136,8 +136,83 @@ def test_ngram_baseline():
 
 
 def test_main_holds_out_the_end_of_the_text(capsys, monkeypatch):
-    seen = []
-    monkeypatch.setattr(g, "train", lambda model, data, *a, **k: seen.append(len(data)))
-    g.main(["--text", "abcdefghij" * 20, "--val-fraction", "0.1", "--max-new-tokens", "1", "--block-size", "8"])
-    assert seen == [180]
-    assert "Held-out loss on the last 20 characters" in capsys.readouterr().out
+    text = "abcdefghij" * 18 + "jihgfedcba" * 2
+    seen = {}
+    monkeypatch.setattr(g, "train", lambda model, data, *a, **k: seen.update(train=data.tolist()))
+    monkeypatch.setattr(g, "evaluate_loss", lambda model, data: float(data.tolist() == ids[180:]))
+    monkeypatch.setattr(g, "ngram_loss", lambda *args: seen.setdefault("ngram", []).append(args) or 0.0)
+    ids = g.CharTokenizer(text).encode(text)
+    g.main(["--text", text, "--val-fraction", "0.1", "--max-new-tokens", "1", "--block-size", "8"])
+    assert seen["train"] == ids[:180]
+    assert seen["ngram"] == [(ids[:180], ids[180:], 10, order) for order in (1, 2, 3, 4, 5)]
+    out = capsys.readouterr().out
+    assert "Held-out loss on the last 20 characters: 1.0000" in out
+    assert "Loss on the first 20 training characters: 0.0000" in out
+
+
+@pytest.mark.parametrize("flags", [["--val-fraction", "1.5"], ["--val-fraction", "-0.1"], ["--temperature", "-1"]])
+def test_main_rejects_impossible_settings(flags):
+    with pytest.raises(SystemExit):
+        g.main(["--text", "abcdefghij" * 20, "--iters", "0", "--max-new-tokens", "1", *flags])
+
+
+def test_attention_matches_pytorch():
+    torch.manual_seed(0)
+    head = g.SelfAttention(32, 8, dropout=0.0)
+    x = torch.randn(2, 6, 32)
+    expected = torch.nn.functional.scaled_dot_product_attention(
+        head.query(x), head.key(x), head.value(x), is_causal=True
+    )
+    torch.testing.assert_close(head(x), expected)
+
+
+def test_block_uses_every_head_and_both_layer_norms():
+    torch.manual_seed(0)
+    block = g.TransformerBlock(32, 4, dropout=0.0)
+    x = torch.randn(2, 5, 32) * 3 + 1
+    h = block.ln1(x)
+    after_attention = x + block.proj(torch.cat([block.heads[i](h) for i in range(4)], dim=-1))
+    torch.testing.assert_close(block(x), after_attention + block.ff(block.ln2(after_attention)))
+
+
+def test_model_adds_positions_and_normalises_before_the_output():
+    model = tiny_model(5)
+    same = model(torch.zeros(1, 8, dtype=torch.long))[0]
+    assert not torch.allclose(same[0], same[5])  # equal characters at different positions differ
+    fed_to_output = []
+    model.fc.register_forward_pre_hook(lambda module, args: fed_to_output.append(args[0]))
+    model(torch.zeros(1, 8, dtype=torch.long))
+    torch.testing.assert_close(fed_to_output[0].mean(-1), torch.zeros(1, 8), atol=1e-5, rtol=0)
+
+
+def test_dropout_is_on_in_training_and_off_when_scoring_or_generating(monkeypatch):
+    torch.manual_seed(0)
+    model = g.MiniGPT(5, 8, 32, 4, 2, dropout=0.5)
+    data = torch.randint(5, (50,))
+    assert g.evaluate_loss(model.train(), data) == g.evaluate_loss(model.train(), data)
+    model.train()
+    model.generate(data[None, :4], 1)
+    assert not model.training
+    modes = []
+    monkeypatch.setattr(model.fc, "forward", lambda x, fc=model.fc.forward: modes.append(model.training) or fc(x))
+    g.train(model, data, num_iters=2, batch_size=2, log_every=0)
+    assert modes == [True, True]
+
+
+def test_temperature_controls_the_sampling():
+    model = tiny_model(5)
+    start = torch.zeros(1, 2, dtype=torch.long)
+    assert torch.equal(model.generate(start, 20, temperature=1e-4), model.generate(start, 20))
+    hot = model.generate(start, 200, temperature=1e4, generator=torch.Generator().manual_seed(0))
+    assert len(hot.unique()) == 5  # close to uniform, so every character turns up
+
+
+def test_generate_needs_a_prompt():
+    with pytest.raises(ValueError):
+        tiny_model(5).generate(torch.zeros(1, 0, dtype=torch.long), 3)
+
+
+def test_ngram_baseline_uses_its_whole_context():
+    # The character after "a" depends on the one before it, so 2 characters of context beat 1.
+    text = [0, 0, 1, 1] * 100
+    assert g.ngram_loss(text, text, 2, order=2) < 0.1 < 0.5 < g.ngram_loss(text, text, 2, order=1)

@@ -155,7 +155,7 @@ if __name__ == "__main__":
 # Training Process:
 # The model was trained using the Adam optimizer and CrossEntropyLoss for 10 epochs.
 # Each epoch included both a training phase and a validation phase. Validation accuracy was printed after every epoch
-# to monitor progress and prevent overfitting.
+# to monitor progress; there is no early stopping, so the model of the last epoch is the one tested.
 #
 # Performance:
 # After 10 epochs, the model achieved a test accuracy in the range of 97-98%, which is strong for a fully connected
@@ -163,9 +163,7 @@ if __name__ == "__main__":
 # The model quickly learned to classify most digits correctly, though it sometimes misclassifies ambiguous or poorly
 # written digits.
 #
-# Experimentation and Observations:
-# - Increasing the number of hidden layers and training epochs improved accuracy compared to a single-layer network.
-# - Batch size of 100 provided a good balance between speed and stability.
+# Observations:
 # - Visualizing predictions helped identify which digits the model struggled with, typically those that are hard to
 #   distinguish even for humans.
 # - The model is efficient and easy to train, making it a good starting point for digit recognition tasks.

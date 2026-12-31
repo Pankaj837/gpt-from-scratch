@@ -5,7 +5,7 @@ import torch.optim as optim
 
 # Seed both RNGs so the perceptron and the XOR net train the same way every run
 np.random.seed(0)
-torch.manual_seed(0)
+torch.manual_seed(0)  # so small a XOR net gets stuck for some seeds (dead ReLUs); seed 0 works
 
 
 # Perceptron for AND gate
