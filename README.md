@@ -40,7 +40,7 @@ Trained on the first 90% of [Tiny Shakespeare](https://github.com/karpathy/char-
 (1.1 MB) and scored on the last 10% (111,539 characters), which it never sees. The baseline has no neural network: it
 predicts the next character by counting what followed the last few characters in the training text.
 
-| Model | Loss on unseen text | Loss on training text |
+| Model | Loss on unseen text | Loss on the first 111,539 training characters |
 |---|---:|---:|
 | Guessing from counts, 2 characters of context | 2.049 | |
 | **Guessing from counts, 4 characters of context (the best of 1 to 5)** | **1.669** | |
@@ -48,8 +48,16 @@ predicts the next character by counting what followed the last few characters in
 | **MiniGPT, batch 64, 5,000 iterations** | **1.523** | 1.263 |
 
 Loss is in nats per character, lower is better; one run each, seed 42. **The default settings train too little: that model
-loses to plain counting.** With a larger batch it wins clearly, although the gap to its training loss shows some
-overfitting. A sample from the better model, at temperature 0.8:
+loses to plain counting.** The second model wins clearly because it sees 16 times more text (64 × 5,000 windows instead of
+2 × 10,000). The larger batch alone does not help: with the same amount of text as the default run (batch 64, 312
+iterations) it reaches only 2.01.
+
+The second model scores 0.26 better on text it was trained on, but it is not overfitting yet: its loss on the unseen text
+was still falling at the end (1.604 after 2,000 iterations, 1.537 after 4,000, 1.520 after 5,000 in a re-run). Part of the
+gap is only that the end of the file is harder: a model trained on the middle 80% scores 1.437 on the first 10% and 1.533
+on the last 10%, without having seen either.
+
+A sample from the better model, at temperature 0.8:
 
 ```
 NORTHUMBERLAND:
@@ -84,7 +92,8 @@ python Assignment.py --save-plot preds.png # or --no-plot on a machine without a
 ```
 
 Flags: `--epochs` (10), `--batch-size` (100), `--lr` (0.001), `--data-dir` (`./data`), `--seed` (0). The
-train/validation split and initialisation are now seeded, so re-runs give the same numbers.
+train/validation split and initialisation are seeded, so re-runs on the same machine and library versions give the same
+numbers; another setup gave 97.85 %.
 
 ## Weekly work
 
@@ -109,7 +118,8 @@ pytest -q   # CPU only, no MNIST or NLTK downloads (synthetic data and stubs)
 ```
 
 The tests cover the tokenizer, batching, causal masking, the residual stream, generation, the held-out loss and the
-counting baseline, a MiniGPT that memorises a short text, the MNIST training/evaluation loop on synthetic digits, and runs of the three weekly scripts.
+counting baseline, attention compared with PyTorch's own, a MiniGPT that memorises a short text, the MNIST
+training/evaluation loop on synthetic digits, and runs of the three weekly scripts.
 
 ## What I took away
 
